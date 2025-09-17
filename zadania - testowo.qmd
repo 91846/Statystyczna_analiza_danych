@@ -1,0 +1,215 @@
+## Biblioteki
+
+```{r}
+library(bdl)
+library(sf)
+library(dplyr)
+library(tmap)
+library(tmaptools)
+library(stringr)
+library(readxl)
+library(ggplot2)
+library(topsis)
+```
+
+## dane
+
+```{r}
+#bdl
+options(bdl.api_private_key = "334ecaed-8de1-40d0-5b95-08dd607cb7ca")
+get_variables("P3824")
+#województwa
+woj <- st_read("dane/wojewodztwa.shp")
+#kod na mazowieckie
+kod <- "14"
+#powiaty
+pow <- st_read("dane/powiaty.shp") %>% 
+  filter(substr(JPT_KOD_JE,1,2)==kod)
+```
+
+## zadanie 1
+
+```{r}
+#dane bdl
+#ogółem, mieszkania, województwa
+zad1_bdl <- get_data_by_variable(varId = "748601",year = "2024", unitLevel = 2) %>%
+  select(id,val) %>% 
+  rename(JPT_KOD_JE = id) %>% 
+  mutate(JPT_KOD_JE = substr(JPT_KOD_JE,3,4))
+
+razem_zad1 <- left_join(woj,zad1_bdl)
+tm_shape(razem_zad1)+
+  tm_polygons("val",
+              breaks = c(1, 10000, 20000, 30000, 40000),
+              labels = c("1 do 10 000",
+                         "10 001 do 20 000",
+                         "20 001 do 30 000",
+                         "30 001 do 40 000"),
+              title = "Nowe mieszkania w 2024 roku",
+              palette = "YlOrRd",
+              textNA = "brak danych"
+              )+
+  tm_text(text = "JPT_NAZWA_",size = 0.9)+
+  tm_text(text = "val",size = 0.8, ymod = -0.9)+
+  tm_layout(legend.text.color = "black")+
+  tm_compass(position = c("right", "top")) 
+
+```
+
+## zadanie 2
+
+```{r}
+#dane bdl
+#ogółem, mieszkania, powiaty
+zad2_bdl <- get_data_by_variable(varId = "748601",year = "2024", unitLevel = 5) %>%
+  select(id,val) %>% 
+  rename(JPT_KOD_JE = id) %>% 
+  mutate(JPT_KOD_JE = paste0(substr(JPT_KOD_JE, 3, 4), substr(JPT_KOD_JE, 8, 9)))%>% 
+  filter(substr(JPT_KOD_JE,1,2)==kod)
+
+razem_zad2 <- left_join(pow,zad2_bdl)
+
+top5 <- razem_zad2 %>%
+  arrange(desc(val)) %>%
+  slice_head(n = 5) %>%
+  mutate(label = paste0(JPT_NAZWA_, ": ", val))  
+
+#top 5 w jednym tekscie
+top5_text <- paste(top5$label, collapse = "\n")
+
+tm_shape(razem_zad2)+
+  tm_polygons("val",
+              breaks = c(1, 100, 500, 1000, 3000,15000),
+              labels = c("1 do 100",
+                         "101 do 500",
+                         "501 do 1000",
+                         "1001 do 3000",
+                         "3001 do 15000"),
+              title = "Nowe mieszkania w 2024 roku",
+              palette = "YlOrRd",
+              textNA = "brak danych",
+              size
+              )+
+  tm_layout(
+    legend.text.color = "black",
+    legend.text.size = 1.2,         
+    legend.title.size = 1.4         
+  ) +
+  tm_compass(position = c("right", "top"))+
+  tm_credits(top5_text, position = c(1, 0.35), size = 1)
+
+```
+
+## zadanie 3
+
+```{r}
+#wczytanie danych
+zad3 <- read_xlsx("dane/Rynek pracy.xlsx") %>% 
+  filter(substr(JPT_KOD_JE,1,2) == kod)
+#same wartości dla zmiennych
+xij <- zad3 %>% 
+  select(X1:X20) %>% 
+  as.matrix()
+#wektor stymulant (+) i destymulant (-)
+var <- c("-","-","-","-","-","-","-","-","-","-","-","-","-","+","+","+","+","-","+","+")
+#wektor wag
+wagi <- rep(1,20) 
+zad3$wartosci <- topsis(xij,wagi,var)[,2]
+
+ranking <- zad3 %>% 
+  arrange(wartosci) %>% 
+  ggplot(aes(x=factor(Powiat,levels = Powiat),y=wartosci))+
+  geom_point(pch= 21, fill= "blue",col = "black",size = 3)+
+  coord_flip()+
+  theme_bw()+
+  labs(x= "Powiaty", y = "Ranking - sytuacja na rynku pracy")
+
+ggsave("ranking.png",ranking,width=15,height=10,units="cm",dpi=300)
+
+razem_zad3 <- left_join(pow,zad3)
+
+top5_zad3 <- razem_zad3 %>%
+  arrange(desc(wartosci)) %>%
+  slice_head(n = 5)
+
+top5_zad3$JPT_NAZWA_[3] <- "powiat WWA zachodni"
+
+top5_zad3 <- top5_zad3 %>% 
+  mutate(label = paste0(JPT_NAZWA_, ": ", round(wartosci,2)))
+
+
+
+#top 5 w jednym tekscie
+top5_text_zad3 <- paste(top5_zad3$label, collapse = "\n")
+
+tm_shape(razem_zad3)+
+  tm_polygons("wartosci",
+              breaks = c(0.1, 0.3, 0.4, 0.44, 0.5, 0.8),
+              labels = c("0.1 do 0.3",
+                         "0.3 do 0.4",
+                         "0.4 do 0.44",
+                         "0.44 do 0.5",
+                         "0.5 do 0.8"),
+              title = "Ranking - TOPSIS",
+              palette = "YlOrRd",
+              textNA = "brak danych",
+              size
+              )+
+  tm_credits(top5_text_zad3, position = c(1, 0.35), size = 1)+
+  tm_compass(position = c("right", "top"))
+```
+
+## zadanie 4
+
+```{r}
+#wczytanie 
+zad4 <- read_xlsx("dane/Kredyt.xlsx")
+
+#w sumie niepotrzebne
+zad4$stan_kredytu <- factor(zad4$y, levels = c(0,1), labels = c("spłacony","niespłacony"))
+zad4$status_na_rynku <- factor(zad4$x1, levels = c(0,1), labels = c("pracujący","emeryt/rencista"))
+zad4$zameldowanie <- factor(zad4$x2, levels = c(0,1), labels = c("wieś", "miasto"))
+zad4$wykształcenie <- factor(zad4$x3, levels = c(0,1), labels = c("wyższe", "inne"))
+zad4$wiek <- factor(zad4$x4)
+zad4$plec <- factor(zad4$x5, levels = c(0,1), labels = c("kobieta","mężczyzna"))
+
+#id klienta
+zad4 <- zad4 %>% 
+  mutate(ID = row_number()) %>% 
+  relocate(ID, .before = 1)
+
+#regresja logistyczna
+regresja_log <- glm(y ~ x1+x2+x3+x4+x5, data = zad4, family = "binomial")
+summary(Regresja_log)
+
+#prawdopodobienstwo dla spłaty kredytu
+prawdopodobienstwo <- predict(regresja_log, type = "response")
+
+prob <- as.data.frame(prawdopodobienstwo)
+prob$ID <- as.numeric(rownames(prob))
+
+prob <- prob %>% 
+  relocate(ID, .before = 1)
+
+
+razem_zad4 <- left_join(zad4, prob, by = "ID")
+
+#prawdopodobienstwo > 0,5 świadczy że raczej nie spłaci
+#prawdopodobienstwo < 0,5 świadczy że raczej spłaci
+
+#Macierz pomyłek (0 - powinien spłacić, 1 - nie powinien)
+razem_zad4$spłacony_modelowo <- ifelse(razem_zad4$prawdopodobienstwo < 0.5, 0,1)
+
+macierz_p <- table(razem_zad4$y,razem_zad4$spłacony_modelowo)
+macierz_p
+
+#postać matematyczna
+a0 <- regresja_log$coefficients[1]
+a1 <- regresja_log$coefficients[2]
+a2 <- regresja_log$coefficients[3]
+a3 <- regresja_log$coefficients[4]
+a4 <- regresja_log$coefficients[5]
+a5 <- regresja_log$coefficients[6]
+a6 <- regresja_log$coefficients[7]
+$y=2$
+```
